@@ -108,16 +108,18 @@ test/
 
 | コマンド | ハンドラ | 処理 |
 |---|---|---|
-| `REGISTER` | `_on_register` | `get_or_register()` → `ID,<id>` を送信元に返す、info ログ |
+| `REGISTER` | `_on_register` | `get_or_register()` → `servos` を空に戻す (起動しなおしたので、次の SERVO でストレッチの結果をまたログに出す) → `ID,<id>` を送信元に返す、info ログ |
 | `HEARTBEAT` | `_on_heartbeat` | `get_or_register()` → `ACK,<id>` を返す → `last_seen` 更新・online |
 | `NEIGHBOR` | `_on_neighbor` | 引数を検証 (`ch` は 0..2) → `get_or_register()` → 面 `FACES[ch]` を `[address, 今]` に更新 |
+| `SERVO` | `_on_servo` | 引数を検証 (`o` / `x` / `-` が 6 文字ずつ) → `get_or_register()` → `servos` を上書き。失敗したサーボの組が変わったら warning ログ、ストレッチが全台成功になったら info ログ (`Stretch written to all 6 servos on module ID=...`) を 1 回 |
 
 どのコマンドも未登録の MAC なら新規登録します (REGISTER を取りこぼしても HEARTBEAT で登録される)。
 
 ## DeviceRegistry (台帳)
 
 - `devices`: `MAC -> Device` の dict (登録順 = `/modules` の並び順)
-- `Device`: `mac`, `id`, `addr`, `last_seen`, `online`, `neighbors` (`{"u": [address, t], "r": ..., "f": ...}`)
+- `Device`: `mac`, `id`, `addr`, `last_seen`, `online`, `neighbors` (`{"u": [address, t], "r": ..., "f": ...}`),
+  `servos` (サーボ 0..5 の `(stretch, command)`、値は `ServoResult`。SERVO を受けるまで空), `servos_t`。`servos` は台帳ファイルに保存しない
 - ID の払い出し: 新しい MAC が来たら `_next_id` を付けて +1。`_next_id` は起動時に「台帳の最大 ID + 1」(空なら 0)。
   ID は再利用しない (台帳から消さない限り)
 - 保存: **新規登録したときだけ** `device_file` に JSON で書く。HEARTBEAT ごとには書かない

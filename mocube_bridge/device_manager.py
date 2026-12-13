@@ -1,7 +1,7 @@
 """
 device_manager ノード.
 
-UDP でモジュール (AtomS3) からの REGISTER / HEARTBEAT / NEIGHBOR を受け、
+UDP でモジュール (AtomS3) からの REGISTER / HEARTBEAT / NEIGHBOR / SERVO を受け、
 ID の払い出しと応答を行い、全モジュールの状態を /modules に publish する。
 /servo_commands を受けると、指定されたモジュールに KRS パケットを送る。
 
@@ -34,9 +34,19 @@ from mocube_bridge.protocol import (
     MAX_PACKET_SIZE,
     parse_neighbor_args,
     parse_packet,
+    parse_servo_args,
     ProtocolError,
+    ServoResult,
+    stretch_all_ok,
 )
-from mocube_msgs.msg import IrReceiver, Module, Modules, ServoCommand, ServoCommands
+from mocube_msgs.msg import (
+    IrReceiver,
+    Module,
+    Modules,
+    ServoCommand,
+    ServoCommands,
+    ServoStatus,
+)
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -66,6 +76,13 @@ def to_modules_msg(devices, stamp):
             receiver.address = int(address)
             receiver.t = float(t)
             module.receivers.append(receiver)
+        for servo, (stretch, command) in enumerate(device.servos):
+            status = ServoStatus()
+            status.servo = servo
+            status.stretch = int(stretch)
+            status.command = int(command)
+            module.servos.append(status)
+        module.servos_t = float(device.servos_t)
         msg.modules.append(module)
     return msg
 
@@ -107,6 +124,7 @@ class DeviceManager(Node):
             Command.REGISTER: self._on_register,
             Command.HEARTBEAT: self._on_heartbeat,
             Command.NEIGHBOR: self._on_neighbor,
+            Command.SERVO: self._on_servo,
         }
 
         self._servo_subscription = self.create_subscription(
@@ -171,6 +189,9 @@ class DeviceManager(Node):
 
     def _on_register(self, packet, addr):
         device = self._register(packet, addr)
+        # REGISTER はモジュールが起動して Wi-Fi に繋がったときに来る。
+        # 前回の起動の結果を消し、この起動のストレッチの結果をあらためてログに出す
+        self._registry.clear_servos(device.mac)
         self._sock.sendto(format_id_reply(device.id), addr)
         self.get_logger().info(
             f'REGISTER: ID={device.id}, MAC={device.mac}, IP={addr[0]}')
@@ -184,6 +205,22 @@ class DeviceManager(Node):
         face, address = parse_neighbor_args(packet.args)
         device = self._register(packet, addr)
         self._registry.set_neighbor(device.mac, face, address)
+
+    def _on_servo(self, packet, addr):
+        results = parse_servo_args(packet.args)
+        device = self._register(packet, addr)
+        # 失敗が新しく出たときだけ知らせる (同じ内容は 1 秒ごとに届く)
+        failed = [i for i, r in enumerate(results) if ServoResult.FAILED in r]
+        old_failed = [i for i, r in enumerate(device.servos) if ServoResult.FAILED in r]
+        if failed and failed != old_failed:
+            self.get_logger().warning(
+                f'Servo write failed on module ID={device.id}: servos {failed} '
+                f'(stretch={packet.args[0]}, command={packet.args[1]})')
+        # 全台に書き込めたことは、そうなったときに 1 回だけ知らせる
+        if stretch_all_ok(results) and not stretch_all_ok(device.servos):
+            self.get_logger().info(
+                f'Stretch written to all {len(results)} servos on module ID={device.id}')
+        self._registry.set_servos(device.mac, results)
 
     # ------------------------------------------------------------
     # subscription

@@ -32,6 +32,9 @@ class Device:
     online: bool
     # face -> [相手の address, 受信時刻]。一度入った値はタイムアウトしない
     neighbors: dict = field(default_factory=_empty_neighbors)
+    # サーボ 0..5 の (stretch, command) の書き込み結果 (ServoResult)。SERVO を受けるまで空
+    servos: list = field(default_factory=list)
+    servos_t: float = 0.0     # 最後に SERVO を受けた時刻 (UNIX time)。未受信なら 0
 
     def to_json(self):
         return {
@@ -123,6 +126,18 @@ class DeviceRegistry:
 
     def set_neighbor(self, mac, face, address):
         self.devices[mac].neighbors[face] = [address, self._clock()]
+
+    def set_servos(self, mac, results):
+        """SERVO で受けたサーボごとの書き込み結果を上書きする (台帳ファイルには保存しない)."""
+        device = self.devices[mac]
+        device.servos = list(results)
+        device.servos_t = self._clock()
+
+    def clear_servos(self, mac):
+        """サーボの書き込み結果を未受信に戻す (モジュールが起動しなおしたとき)."""
+        device = self.devices[mac]
+        device.servos = []
+        device.servos_t = 0.0
 
     def update_online(self):
         """HEARTBEAT が timeout 秒以上来ていないモジュールをオフラインにする."""

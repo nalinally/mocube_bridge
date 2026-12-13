@@ -83,6 +83,26 @@ def test_set_neighbor(tmp_path, clock):
     assert registry.devices['AA'].neighbors['r'] == [2, clock.now]
 
 
+def test_set_servos_is_not_saved(tmp_path, clock):
+    registry = make_registry(tmp_path, clock)
+    registry.get_or_register('AA', '10.0.0.1')
+    assert registry.devices['AA'].servos == []
+    assert registry.devices['AA'].servos_t == 0.0
+
+    registry.set_servos('AA', [(1, 2)] * 6)
+    assert registry.devices['AA'].servos == [(1, 2)] * 6
+    assert registry.devices['AA'].servos_t == clock.now
+
+    # 起動ごとに送り直されるので台帳には残さない
+    registry.save()
+    saved = json.loads((tmp_path / 'devices.json').read_text())
+    assert 'servos' not in saved['AA']
+
+    registry.clear_servos('AA')
+    assert registry.devices['AA'].servos == []
+    assert registry.devices['AA'].servos_t == 0.0
+
+
 def test_find_by_id(tmp_path, clock):
     registry = make_registry(tmp_path, clock)
     registry.get_or_register('AA', '10.0.0.1')

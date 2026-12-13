@@ -27,6 +27,23 @@ class Command:
     REGISTER = 'REGISTER'    # REGISTER,<MAC>
     HEARTBEAT = 'HEARTBEAT'  # HEARTBEAT,<MAC>
     NEIGHBOR = 'NEIGHBOR'    # NEIGHBOR,<MAC>,<ch>,<address>
+    SERVO = 'SERVO'          # SERVO,<MAC>,<stretch>,<command>
+
+
+class ServoResult:
+    """サーボへの書き込み結果. 値は mocube_msgs/ServoStatus の定数と同じ."""
+
+    NOT_TRIED = 0
+    OK = 1
+    FAILED = 2
+
+
+# SERVO パケットの 1 文字 -> ServoResult
+_SERVO_RESULT_CHARS = {
+    '-': ServoResult.NOT_TRIED,
+    'o': ServoResult.OK,
+    'x': ServoResult.FAILED,
+}
 
 
 class ProtocolError(ValueError):
@@ -72,6 +89,34 @@ def parse_neighbor_args(args):
         raise ProtocolError(f'NEIGHBOR channel out of range: {channel}')
 
     return FACES[channel], address
+
+
+def parse_servo_args(args):
+    """
+    SERVO の引数 (stretch, command) を解釈して、サーボ 0..5 の (stretch, command) のリストを返す.
+
+    stretch / command はサーボ 0..5 の結果を 1 文字ずつ並べた文字列
+    (o = 成功 / x = 失敗 / - = まだ書き込んでいない)。値は ServoResult。
+    """
+    if len(args) < 2:
+        raise ProtocolError(f'SERVO needs 2 args, got {args!r}')
+
+    results = []
+    for text in args[:2]:
+        if len(text) != SERVO_COUNT:
+            raise ProtocolError(f'SERVO results must be {SERVO_COUNT} chars: {args!r}')
+        try:
+            results.append([_SERVO_RESULT_CHARS[c] for c in text])
+        except KeyError as e:
+            raise ProtocolError(f'SERVO result must be o, x or -: {args!r}') from e
+
+    return list(zip(results[0], results[1]))
+
+
+def stretch_all_ok(results):
+    """parse_servo_args の結果で、全サーボへのストレッチの書き込みが成功しているか."""
+    return len(results) == SERVO_COUNT and all(
+        stretch == ServoResult.OK for stretch, _ in results)
 
 
 def format_id_reply(device_id: int) -> bytes:

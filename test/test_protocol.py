@@ -7,7 +7,10 @@ from mocube_bridge.protocol import (
     format_servo_free_all,
     parse_neighbor_args,
     parse_packet,
+    parse_servo_args,
     ProtocolError,
+    ServoResult,
+    stretch_all_ok,
 )
 import pytest
 
@@ -69,3 +72,28 @@ def test_format_servo_angle_watchdog():
     assert format_servo_angle_watchdog(1, -12.5) == b'KRS,setPosWd,1,-12.5'
     with pytest.raises(ProtocolError):
         format_servo_angle_watchdog(0, 136.0)
+
+
+def test_parse_servo_args():
+    ok, fail, none = ServoResult.OK, ServoResult.FAILED, ServoResult.NOT_TRIED
+    assert parse_servo_args(('oooxoo', '-o-x--')) == [
+        (ok, none), (ok, ok), (ok, none), (fail, fail), (ok, none), (ok, none)]
+
+
+@pytest.mark.parametrize('args', [
+    (),
+    ('oooooo',),
+    ('ooooo', 'oooooo'),
+    ('oooooo', 'ooooooo'),
+    ('oooooo', 'ooooo1'),
+])
+def test_parse_servo_args_rejects_bad(args):
+    with pytest.raises(ProtocolError):
+        parse_servo_args(args)
+
+
+def test_stretch_all_ok():
+    assert stretch_all_ok(parse_servo_args(('oooooo', '------')))
+    assert not stretch_all_ok(parse_servo_args(('oooxoo', 'oooooo')))
+    assert not stretch_all_ok(parse_servo_args(('-ooooo', 'oooooo')))
+    assert not stretch_all_ok([])
