@@ -12,7 +12,7 @@ mocube のモジュール (M5Stack AtomS3) と ROS 2 をつなぐ UDP ブリッ�
 
 ```bash
 ros2 run mocube_bridge device_manager
-ros2 run mocube_bridge device_manager --ros-args -p device_file:=/abs/path/devices.json
+ros2 run mocube_bridge device_manager --ros-args -p device_file:=/abs/path/module_ids.json
 ```
 
 ### パラメータ
@@ -20,7 +20,7 @@ ros2 run mocube_bridge device_manager --ros-args -p device_file:=/abs/path/devic
 | 名前 | 既定値 | 説明 |
 |---|---|---|
 | `port` | `5000` | 受信する UDP ポート。ファームの `Config.h` の `UDP_PORT` と合わせる |
-| `device_file` | `~/.ros/mocube/devices.json` | MAC -> ID の台帳。`~` は展開する。相対パスは ros2 run したカレントディレクトリ基準。起動時に `Loaded N devices from <絶対パス>` と出る |
+| `device_file` | (空) | MAC -> ID の対応表。空なら WS の `config/module_ids.json` (git で管理。下の「対応表の形式」)。WS の外にインストールしたときは `~/.ros/mocube/devices.json`。`~` は展開する。相対パスは ros2 run したカレントディレクトリ基準。起動時に `Loaded N devices from <絶対パス>` と出る |
 | `timeout` | `3.0` | この秒数 HEARTBEAT が無いと offline |
 | `publish_period` | `0.01` | 受信処理と `/modules` publish の周期 [s] |
 
@@ -122,27 +122,28 @@ test/
   `servos` (サーボ 0..5 の `(stretch, command)`、値は `ServoResult`。SERVO を受けるまで空), `servos_t`。`servos` は台帳ファイルに保存しない
 - ID の払い出し: 新しい MAC が来たら `_next_id` を付けて +1。`_next_id` は起動時に「台帳の最大 ID + 1」(空なら 0)。
   ID は再利用しない (台帳から消さない限り)
-- 保存: **新規登録したときだけ** `device_file` に JSON で書く。HEARTBEAT ごとには書かない
-- 読み込み: 使うのは `id` と `addr` だけ。全台 offline、`last_seen` = 起動時刻、隣接は未受信 (-1) から始まる
+- 保存: **新規登録したときだけ** `device_file` に `{MAC: ID}` を ID 順で書く。HEARTBEAT ごとには書かない
+- 読み込み: MAC と ID だけを使う (以前の形式なら `addr` も)。全台 offline、`last_seen` = 起動時刻、隣接は未受信 (-1) から始まる
 - `online`: HEARTBEAT を受けたら true、`now - last_seen > timeout` で false
 - `neighbors`: NEIGHBOR で上書きされるだけで、**時間が経っても消えない**。意図した仕様で、
   古い情報を無視する判断は `/modules` を読む側 (接続状態を推定するノードを別に作る予定) で `t` を見て行う
 
-### devices.json の形式
+### 対応表の形式 (`config/module_ids.json`)
 
 ```json
 {
-    "DC:54:75:CB:BF:2C": {
-        "id": 0,
-        "addr": "192.168.97.179",
-        "last_seen": 1791420976.28,
-        "online": true,
-        "neighbor": {"u": [-1, 0.0], "r": [1, 1791420976.1], "f": [-1, 0.0]}
-    }
+    "7C:E8:B1:E3:5E:44": 0,
+    "DC:54:75:C8:D8:80": 1
 }
 ```
 
-ID を振り直したいときはノードを止めてから手で編集します (`id` と `addr` は必須、他は省略可)。
+MAC -> ID だけを ID 順に書きます。WS の git で管理するので、PC を変えても同じ ID になります。
+新しいモジュールを登録すると device_manager が書き足すので、**その変更をコミットして push してください**
+(別の PC で同じ時期に別のモジュールを登録すると同じ ID になりうるので、登録したらすぐ push する)。
+以前の `~/.ros/mocube/devices.json` の形式 (`{"MAC": {"id": 0, "addr": ...}}`) も読めます。
+ID が重複していたり整数でなかったりすると、起動時に例外で止まります。
+
+ID を振り直したいときはノードを止めてから手で編集します。
 ID を変えたモジュールは、次の HEARTBEAT への `ACK,<新ID>` で自動的に新しい ID に切り替わります (リセット不要)。
 
 `/servo_commands` を受けたとき (`_on_servo_commands`)、`commands` を先頭から順に:
@@ -186,8 +187,8 @@ ros2 topic echo --once /modules
 | 症状 | 原因の候補 |
 |---|---|
 | `OSError: [Errno 98] Address already in use` で起動失敗 | 別の device_manager (や他のプロセス) が同じ `port` を使っている。`ss -ulpn \| grep 5000` |
-| `json.decoder.JSONDecodeError` / `KeyError: 'addr'` で起動失敗 | `device_file` が壊れている / 必須キーが無い。空の台帳で起動すると既存モジュールと ID が衝突するので、わざと落としている |
-| `Loaded 0 devices` なのに既存モジュールがある | ログのパスを確認。`device_file` で別の (または存在しない) 台帳を指定している |
+| `json.decoder.JSONDecodeError` / `ValueError` で起動失敗 | 対応表が壊れている / ID が重複・整数でない。空の対応表で起動すると既存モジュールと ID が衝突するので、わざと落としている |
+| `Loaded 0 devices` なのに既存モジュールがある | ログのパスを確認。`device_file` で別の (または存在しない) 対応表を指定している、WS の外にインストールした (`~/.ros/mocube/devices.json` を読む) |
 | ログに何も出ない (REGISTER が来ない) | パケットが届いていない。`sudo tcpdump -i any -n udp port 5000`。同じサブネットか、FW、WSL2 なら mirrored モード |
 | `Bad packet from ...: NEIGHBOR ...` | ファームと PC でプロトコルがずれている (ch が 0..2 外、引数不足) |
 | online が勝手に false になる | HEARTBEAT が `timeout` 秒来ていない。Wi-Fi の取りこぼし、モジュールのループ停止 (サーボ応答待ちなど) |

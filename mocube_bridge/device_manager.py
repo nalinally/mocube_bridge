@@ -20,7 +20,8 @@ import os
 import socket
 import time
 
-from mocube_bridge.device_registry import DeviceRegistry
+from ament_index_python.packages import get_package_prefix
+from mocube_bridge.device_registry import DeviceRegistry, workspace_device_file
 from mocube_bridge.protocol import (
     Command,
     DEFAULT_PORT,
@@ -52,7 +53,6 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 # 台帳の既定の場所。起動したディレクトリによって別の台帳を使わないよう絶対パスにする
-DEFAULT_DEVICE_FILE = '~/.ros/mocube/devices.json'
 
 # 1 回のタイマーで処理する最大パケット数 (受信が多すぎてもタイマーが詰まらないように)
 MAX_PACKETS_PER_TICK = 100
@@ -106,9 +106,11 @@ class DeviceManager(Node):
         super().__init__('device_manager')
 
         port = self.declare_parameter('port', DEFAULT_PORT).value
+        # 空なら WS の config/module_ids.json (git で管理する)。
         # ~ は展開する。相対パスは「ros2 run を実行したカレントディレクトリ」基準
-        device_file = os.path.abspath(os.path.expanduser(
-            self.declare_parameter('device_file', DEFAULT_DEVICE_FILE).value))
+        device_file = self.declare_parameter('device_file', '').value or \
+            workspace_device_file(get_package_prefix('mocube_bridge'))
+        device_file = os.path.abspath(os.path.expanduser(device_file))
         timeout = self.declare_parameter('timeout', 3.0).value
         publish_period = self.declare_parameter('publish_period', 0.01).value
 

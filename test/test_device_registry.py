@@ -1,6 +1,11 @@
 import json
+import os
 
-from mocube_bridge.device_registry import DeviceRegistry, NO_NEIGHBOR
+from mocube_bridge.device_registry import (
+    DeviceRegistry,
+    FALLBACK_DEVICE_FILE,
+    workspace_device_file,
+)
 import pytest
 
 
@@ -33,9 +38,8 @@ def test_register_assigns_sequential_ids_and_saves(tmp_path, clock):
     assert (a_new, b_new, a2_new) == (True, True, False)
     assert a2 is a and a.addr == '10.0.0.9'
 
-    saved = json.loads((tmp_path / 'devices.json').read_text())
-    assert saved['AA']['id'] == 0
-    assert saved['BB']['neighbor']['u'] == [NO_NEIGHBOR, 0.0]
+    # IP などの変わる値は書かず、{MAC: ID} だけを ID 順に書く
+    assert (tmp_path / 'devices.json').read_text() == '{\n    "AA": 0,\n    "BB": 1\n}\n'
 
 
 def test_load_continues_ids_and_starts_offline(tmp_path, clock):
@@ -50,6 +54,31 @@ def test_load_continues_ids_and_starts_offline(tmp_path, clock):
 
     c, _ = registry.get_or_register('CC', '10.0.0.3')
     assert c.id == 5
+
+
+def test_load_mac_to_id_table_in_id_order(tmp_path, clock):
+    (tmp_path / 'devices.json').write_text('{"bb:01": 3, "AA:02": 0}')
+    registry = make_registry(tmp_path, clock)
+
+    assert registry.load() == 2
+    assert [(d.mac, d.id) for d in registry.devices.values()] == [('AA:02', 0), ('BB:01', 3)]
+    c, _ = registry.get_or_register('CC', '10.0.0.3')
+    assert c.id == 4
+
+
+@pytest.mark.parametrize('text', ['{"AA": 0, "BB": 0}', '{"AA": "0"}', '[0]'])
+def test_load_rejects_bad_table(tmp_path, clock, text):
+    (tmp_path / 'devices.json').write_text(text)
+    with pytest.raises(ValueError):
+        make_registry(tmp_path, clock).load()
+
+
+def test_workspace_device_file(tmp_path):
+    (tmp_path / 'src').mkdir()
+    expected = str(tmp_path / 'config' / 'module_ids.json')
+    assert workspace_device_file(tmp_path / 'install' / 'mocube_bridge') == expected
+    assert workspace_device_file(tmp_path / 'install') == expected
+    assert workspace_device_file('/opt/ros/jazzy') == os.path.expanduser(FALLBACK_DEVICE_FILE)
 
 
 def test_load_missing_file(tmp_path, clock):
@@ -95,8 +124,7 @@ def test_set_servos_is_not_saved(tmp_path, clock):
 
     # 起動ごとに送り直されるので台帳には残さない
     registry.save()
-    saved = json.loads((tmp_path / 'devices.json').read_text())
-    assert 'servos' not in saved['AA']
+    assert json.loads((tmp_path / 'devices.json').read_text()) == {'AA': 0}
 
     registry.clear_servos('AA')
     assert registry.devices['AA'].servos == []
@@ -118,4 +146,4 @@ def test_save_creates_parent_directory(tmp_path, clock):
 
     registry.get_or_register('AA', '10.0.0.1')
 
-    assert json.loads(path.read_text())['AA']['id'] == 0
+    assert json.loads(path.read_text()) == {'AA': 0}

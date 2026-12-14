@@ -3,18 +3,37 @@
 
 MAC アドレス -> ID の対応を JSON ファイルに永続化し、
 オンライン状態と赤外線で見えている隣接モジュールを保持する。
+対応表は既定で WS の config/module_ids.json に置き、git で管理する (PC が変わっても ID を変えないため)。
 ROS に依存しないので単体テストできる。
 """
 
 from dataclasses import dataclass, field
 import json
 import os
+from pathlib import Path
 import time
 
 from mocube_bridge.protocol import FACES
 
 # 隣接情報の address の初期値 (まだ何も受信していない)
 NO_NEIGHBOR = -1
+
+# WS の外で動かしたときの対応表
+FALLBACK_DEVICE_FILE = '~/.ros/mocube/devices.json'
+
+
+def workspace_device_file(package_prefix):
+    """
+    パッケージのインストール先から WS を探し、WS の config/module_ids.json のパスを返す.
+
+    colcon の install/<パッケージ> (既定) と install (--merge-install) のどちらでもよい。
+    WS (install と同じ階層に src があるところ) が見つからなければ FALLBACK_DEVICE_FILE を返す。
+    """
+    for install in (Path(package_prefix).parent, Path(package_prefix)):
+        workspace = install.parent
+        if install.name == 'install' and (workspace / 'src').is_dir():
+            return str(workspace / 'config' / 'module_ids.json')
+    return os.path.expanduser(FALLBACK_DEVICE_FILE)
 
 
 def _empty_neighbors():
@@ -36,15 +55,6 @@ class Device:
     servos: list = field(default_factory=list)
     servos_t: float = 0.0     # 最後に SERVO を受けた時刻 (UNIX time)。未受信なら 0
 
-    def to_json(self):
-        return {
-            'id': self.id,
-            'addr': self.addr,
-            'last_seen': self.last_seen,
-            'online': self.online,
-            'neighbor': self.neighbors,
-        }
-
 
 class DeviceRegistry:
     """MAC -> Device の台帳と ID の払い出し."""
@@ -62,7 +72,8 @@ class DeviceRegistry:
 
         ファイルが無ければ空のまま 0 を返す。壊れている場合は例外を投げる
         (空の台帳で起動すると ID 0 から払い出して既存の対応を上書きしてしまうため)。
-        ID と addr 以外 (online など) は保存されていても読み捨て、オフラインから始める。
+        形式は {MAC: ID}。以前の形式 {MAC: {"id": ID, "addr": ...}} も読める (id と addr だけ使う)。
+        全台オフラインから始める。
         """
         if not os.path.exists(self.path):
             return 0
@@ -70,31 +81,35 @@ class DeviceRegistry:
         with open(self.path, 'r') as f:
             raw = json.load(f)
 
+        if not isinstance(raw, dict):
+            raise ValueError(f'{self.path}: MAC -> ID の対応が書かれていません')
+
         now = self._clock()
-        self.devices = {
-            str(mac): Device(
-                mac=str(mac),
-                id=int(data['id']),
-                addr=str(data['addr']),
+        self.devices = {}
+        for mac, data in sorted(raw.items(), key=lambda item: _entry_id(item[1])):
+            device = Device(
+                mac=str(mac).upper(),
+                id=_entry_id(data),
+                addr=str(data.get('addr', '')) if isinstance(data, dict) else '',
                 last_seen=now,
                 online=False,
             )
-            for mac, data in raw.items()
-        }
+            if self.find_by_id(device.id) is not None:
+                raise ValueError(f'{self.path}: ID {device.id} が重複しています')
+            self.devices[device.mac] = device
         if self.devices:
             self._next_id = max(d.id for d in self.devices.values()) + 1
         return len(self.devices)
 
     def save(self):
+        """{MAC: ID} を ID 順に書く (git で差分が読めるように、IP などの変わる値は書かない)."""
         directory = os.path.dirname(self.path)
         if directory:
             os.makedirs(directory, exist_ok=True)
+        devices = sorted(self.devices.values(), key=lambda d: d.id)
         with open(self.path, 'w') as f:
-            json.dump(
-                {mac: d.to_json() for mac, d in self.devices.items()},
-                f,
-                indent=4,
-            )
+            json.dump({d.mac: d.id for d in devices}, f, indent=4)
+            f.write('\n')
 
     def get_or_register(self, mac, addr):
         """
@@ -152,3 +167,11 @@ class DeviceRegistry:
             if device.id == device_id:
                 return device
         return None
+
+
+def _entry_id(data):
+    """対応表の 1 項目 (ID、または以前の形式の {"id": ID, ...}) から ID を取り出す."""
+    value = data['id'] if isinstance(data, dict) else data
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f'ID が整数ではありません: {value!r}')
+    return value
