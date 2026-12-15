@@ -1,7 +1,7 @@
 """
 device_manager ノード.
 
-UDP でモジュール (AtomS3) からの REGISTER / HEARTBEAT / NEIGHBOR / SERVO を受け、
+UDP でモジュール (AtomS3) からの REGISTER / HEARTBEAT / NEIGHBOR / SERVO / CUR を受け、
 ID の払い出しと応答を行い、全モジュールの状態を /modules に publish する。
 /servo_commands を受けると、指定されたモジュールに KRS パケットを送る。
 
@@ -33,6 +33,7 @@ from mocube_bridge.protocol import (
     format_servo_free,
     format_servo_free_all,
     MAX_PACKET_SIZE,
+    parse_current_args,
     parse_neighbor_args,
     parse_packet,
     parse_servo_args,
@@ -83,6 +84,8 @@ def to_modules_msg(devices, stamp):
             status.command = int(command)
             module.servos.append(status)
         module.servos_t = float(device.servos_t)
+        module.servo_currents = [int(c) for c in device.currents]
+        module.servo_currents_t = float(device.currents_t)
         msg.modules.append(module)
     return msg
 
@@ -127,6 +130,7 @@ class DeviceManager(Node):
             Command.HEARTBEAT: self._on_heartbeat,
             Command.NEIGHBOR: self._on_neighbor,
             Command.SERVO: self._on_servo,
+            Command.CUR: self._on_current,
         }
 
         self._servo_subscription = self.create_subscription(
@@ -223,6 +227,11 @@ class DeviceManager(Node):
             self.get_logger().info(
                 f'Stretch written to all {len(results)} servos on module ID={device.id}')
         self._registry.set_servos(device.mac, results)
+
+    def _on_current(self, packet, addr):
+        currents = parse_current_args(packet.args)
+        device = self._register(packet, addr)
+        self._registry.set_currents(device.mac, currents)
 
     # ------------------------------------------------------------
     # subscription

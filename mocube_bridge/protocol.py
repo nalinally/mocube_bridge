@@ -28,6 +28,7 @@ class Command:
     HEARTBEAT = 'HEARTBEAT'  # HEARTBEAT,<MAC>
     NEIGHBOR = 'NEIGHBOR'    # NEIGHBOR,<MAC>,<ch>,<address>
     SERVO = 'SERVO'          # SERVO,<MAC>,<stretch>,<command>
+    CUR = 'CUR'              # CUR,<MAC>,<c0>,...,<c5>
 
 
 class ServoResult:
@@ -111,6 +112,25 @@ def parse_servo_args(args):
             raise ProtocolError(f'SERVO result must be o, x or -: {args!r}') from e
 
     return list(zip(results[0], results[1]))
+
+
+# CUR の電流値 (ICS の値。0..63 正転 / 64..127 逆転)。読まなかったサーボは NO_CURRENT
+NO_CURRENT = -1
+MAX_CURRENT = 127
+
+
+def parse_current_args(args):
+    """CUR の引数を解釈して、サーボ 0..5 の電流 (int, 読まなかったら NO_CURRENT) のリストを返す."""
+    if len(args) != SERVO_COUNT:
+        raise ProtocolError(f'CUR needs {SERVO_COUNT} args, got {args!r}')
+    try:
+        currents = [int(a) for a in args]
+    except ValueError as e:
+        raise ProtocolError(f'CUR args must be int: {args!r}') from e
+    for current in currents:
+        if not NO_CURRENT <= current <= MAX_CURRENT:
+            raise ProtocolError(f'CUR value out of range: {args!r}')
+    return currents
 
 
 def stretch_all_ok(results):

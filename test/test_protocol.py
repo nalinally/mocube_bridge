@@ -5,6 +5,7 @@ from mocube_bridge.protocol import (
     format_servo_angle_watchdog,
     format_servo_free,
     format_servo_free_all,
+    parse_current_args,
     parse_neighbor_args,
     parse_packet,
     parse_servo_args,
@@ -97,3 +98,19 @@ def test_stretch_all_ok():
     assert not stretch_all_ok(parse_servo_args(('oooxoo', 'oooooo')))
     assert not stretch_all_ok(parse_servo_args(('-ooooo', 'oooooo')))
     assert not stretch_all_ok([])
+
+
+def test_parse_current_args():
+    assert parse_current_args(('0', '12', '-1', '64', '127', '-1')) == [0, 12, -1, 64, 127, -1]
+
+
+@pytest.mark.parametrize('args', [
+    ('0',) * 5,
+    ('0',) * 7,
+    ('0', '0', '0', '0', '0', 'a'),
+    ('0', '0', '0', '0', '0', '128'),
+    ('0', '0', '0', '0', '0', '-2'),
+])
+def test_parse_current_args_rejects_bad(args):
+    with pytest.raises(ProtocolError):
+        parse_current_args(args)

@@ -54,6 +54,9 @@ class Device:
     # サーボ 0..5 の (stretch, command) の書き込み結果 (ServoResult)。SERVO を受けるまで空
     servos: list = field(default_factory=list)
     servos_t: float = 0.0     # 最後に SERVO を受けた時刻 (UNIX time)。未受信なら 0
+    # サーボ 0..5 の電流 (ICS の値、読まなかったら -1)。CUR を受けるまで空
+    currents: list = field(default_factory=list)
+    currents_t: float = 0.0   # 最後に CUR を受けた時刻 (UNIX time)。未受信なら 0
 
 
 class DeviceRegistry:
@@ -148,11 +151,19 @@ class DeviceRegistry:
         device.servos = list(results)
         device.servos_t = self._clock()
 
+    def set_currents(self, mac, currents):
+        """CUR で受けたサーボごとの電流を上書きする (台帳ファイルには保存しない)."""
+        device = self.devices[mac]
+        device.currents = list(currents)
+        device.currents_t = self._clock()
+
     def clear_servos(self, mac):
-        """サーボの書き込み結果を未受信に戻す (モジュールが起動しなおしたとき)."""
+        """サーボの書き込み結果と電流を未受信に戻す (モジュールが起動しなおしたとき)."""
         device = self.devices[mac]
         device.servos = []
         device.servos_t = 0.0
+        device.currents = []
+        device.currents_t = 0.0
 
     def update_online(self):
         """HEARTBEAT が timeout 秒以上来ていないモジュールをオフラインにする."""

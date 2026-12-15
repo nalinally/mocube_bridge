@@ -131,6 +131,25 @@ def test_set_servos_is_not_saved(tmp_path, clock):
     assert registry.devices['AA'].servos_t == 0.0
 
 
+def test_set_currents(tmp_path, clock):
+    registry = make_registry(tmp_path, clock)
+    registry.get_or_register('AA', '10.0.0.1')
+    assert registry.devices['AA'].currents == []
+    assert registry.devices['AA'].currents_t == 0.0
+
+    registry.set_currents('AA', [3, -1, -1, -1, -1, 70])
+    assert registry.devices['AA'].currents == [3, -1, -1, -1, -1, 70]
+    assert registry.devices['AA'].currents_t == clock.now
+
+    registry.save()
+    assert json.loads((tmp_path / 'devices.json').read_text()) == {'AA': 0}
+
+    # 起動しなおしたら (REGISTER) 前の値は消す
+    registry.clear_servos('AA')
+    assert registry.devices['AA'].currents == []
+    assert registry.devices['AA'].currents_t == 0.0
+
+
 def test_find_by_id(tmp_path, clock):
     registry = make_registry(tmp_path, clock)
     registry.get_or_register('AA', '10.0.0.1')
