@@ -4,6 +4,8 @@ device_manager ノード.
 UDP でモジュール (AtomS3) からの REGISTER / HEARTBEAT / NEIGHBOR / SERVO / CUR を受け、
 ID の払い出しと応答を行い、全モジュールの状態を /modules に publish する。
 /servo_commands を受けると、指定されたモジュールに KRS パケットを送る。
+端末で直接動かしているとき (ros2 run) は、終了時にログのタイトルを聞き、
+ログファイル ~/.ros/log/python3_<pid>_<時刻>.log の名前の後ろに _<タイトル> をつける。
 
 新しいモジュール -> PC コマンドを追加するときは
   1. protocol.py の Command に名前、必要ならパーサを追加
@@ -18,10 +20,12 @@ ROS から PC -> モジュールのコマンドを送れるようにするとき
 
 import os
 import socket
+import sys
 import time
 
 from ament_index_python.packages import get_package_prefix
 from mocube_bridge.device_registry import DeviceRegistry, workspace_device_file
+from mocube_bridge.log_title import find_log_file, rename_with_title
 from mocube_bridge.protocol import (
     Command,
     DEFAULT_PORT,
@@ -257,8 +261,33 @@ class DeviceManager(Node):
         self._sock.sendto(data, (device.addr, self._port))
 
 
+def ask_log_title(log_file):
+    """
+    端末で動いているときだけ、ログのタイトルを聞いてファイル名につける.
+
+    launch から起動したとき (出力がパイプ) は聞かない。空の入力・Ctrl+C・Ctrl+D ならつけない。
+    """
+    if log_file is None or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return
+    try:
+        text = input(f'\nログ {os.path.basename(log_file)} にタイトルをつけますか? '
+                     '(つけないなら空のまま Enter): ')
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return
+    try:
+        new_path = rename_with_title(log_file, text)
+    except OSError as e:
+        print(f'ログの名前を変えられませんでした: {e}')
+        return
+    if new_path is not None:
+        print(f'ログ: {new_path}')
+
+
 def main(args=None):
     rclpy.init(args=args)
+    # ログファイルは rclpy.init で作られる。名前を変えるのはノードを止めてから
+    log_file = find_log_file(rclpy.logging.get_logging_directory(), os.getpid())
 
     device_manager = DeviceManager()
 
@@ -269,6 +298,7 @@ def main(args=None):
     finally:
         device_manager.destroy_node()
         rclpy.try_shutdown()
+        ask_log_title(log_file)
 
 
 if __name__ == '__main__':

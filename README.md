@@ -15,6 +15,19 @@ ros2 run mocube_bridge device_manager
 ros2 run mocube_bridge device_manager --ros-args -p device_file:=/abs/path/module_ids.json
 ```
 
+### ログのタイトル
+
+device_manager のログ (`get_logger()` の出力) は、起動 1 回ごとに `~/.ros/log/python3_<pid>_<時刻>.log` に残ります。
+端末で直接動かしているとき (`ros2 run`) は、Ctrl+C で止めると次のように聞かれ、入力したタイトルがファイル名の後ろにつきます。
+
+```
+ログ python3_32971_1797319742482.log にタイトルをつけますか? (つけないなら空のまま Enter): スタック 試験
+ログ: /home/obamanarito/.ros/log/python3_32971_1797319742482_スタック_試験.log
+```
+
+- 空のまま Enter・Ctrl+C・Ctrl+D ならつけない。空白やファイル名に使えない文字は `_` にする。同じ名前があれば上書きしない
+- launch から起動したとき (`real.launch.py` など) は出力が端末ではないので聞かない
+
 ### パラメータ
 
 | 名前 | 既定値 | 説明 |
@@ -76,12 +89,14 @@ mocube_bridge/
 ├── protocol.py         # パケットの分解・応答/KRS 指令の組み立て (ROS 非依存)
 ├── device_registry.py  # MAC -> Device の台帳, ID 払い出し, 永続化, タイムアウト (ROS 非依存)
 ├── device_manager.py   # ROS ノード: UDP ソケット, コマンド振り分け, /modules への変換, /servo_commands の転送
+├── log_title.py        # 終了時にログファイルの名前へタイトルをつける (ROS 非依存)
 ├── teleop_state.py     # servo_teleop のカーソル、角度/回転モード、送った指令の管理 (ROS 非依存)
 └── servo_teleop.py     # ROS ノード: curses の画面とキー操作 -> /servo_commands
 test/
 ├── test_protocol.py
 ├── test_device_registry.py
 ├── test_teleop_state.py
+├── test_log_title.py
 └── test_flake8.py / test_pep257.py / test_copyright.py (ament 標準)
 ```
 
