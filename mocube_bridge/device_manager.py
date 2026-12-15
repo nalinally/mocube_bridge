@@ -131,8 +131,10 @@ class DeviceManager(Node):
         timeout = self.declare_parameter('timeout', 3.0).value
         publish_period = self.declare_parameter('publish_period', 0.01).value
         # 全サーボの電流制限 (1..63、1 ≒ 0.1 A)。0 なら送らず、ファームの起動時の値 (KRS_CURRENT_LIMIT) のまま。
-        # モジュールが REGISTER したときと、ros2 param set で変えたときに送る
+        # 送るのは、この device_manager が起動してから各モジュールの HEARTBEAT を初めて受けたとき
+        # (モジュールが先に動いていて REGISTER が来ない場合のため)、REGISTER のとき、ros2 param set で変えたとき
         self._current_limit = self.declare_parameter('current_limit', 0).value
+        self._current_limit_sent = set()  # 今の current_limit を送ったモジュールの MAC
 
         self._registry = DeviceRegistry(device_file, timeout)
         count = self._registry.load()
@@ -234,6 +236,8 @@ class DeviceManager(Node):
                     successful=False,
                     reason=f'current_limit must be 0 or {MIN_CURRENT_LIMIT}..{MAX_CURRENT_LIMIT}')
             self._current_limit = limit
+            # オフラインのモジュールには、次に HEARTBEAT を受けたときに送る
+            self._current_limit_sent.clear()
             self._send_current_limit(
                 [d for d in self._registry.devices.values() if d.online])
         return SetParametersResult(successful=True)
@@ -249,6 +253,7 @@ class DeviceManager(Node):
             return
         for device in devices:
             self._sock.sendto(packet, (device.addr, self._port))
+            self._current_limit_sent.add(device.mac)
             self.get_logger().info(
                 f'Current limit {self._current_limit} (~{self._current_limit / 10:g} A) '
                 f'-> module ID={device.id}')
@@ -257,6 +262,8 @@ class DeviceManager(Node):
         device = self._register(packet, addr)
         self._sock.sendto(format_ack_reply(device.id), addr)
         self._registry.mark_heartbeat(device.mac)
+        if device.mac not in self._current_limit_sent:
+            self._send_current_limit([device])
 
     def _on_neighbor(self, packet, addr):
         face, address = parse_neighbor_args(packet.args)

@@ -37,7 +37,7 @@ device_manager のログ (`get_logger()` の出力) は、起動 1 回ごとに 
 | `device_file` | (空) | MAC -> ID の対応表。空なら WS の `config/module_ids.json` (git で管理。下の「対応表の形式」)。WS の外にインストールしたときは `~/.ros/mocube/devices.json`。`~` は展開する。相対パスは ros2 run したカレントディレクトリ基準。起動時に `Loaded N devices from <絶対パス>` と出る |
 | `timeout` | `3.0` | この秒数 HEARTBEAT が無いと offline |
 | `publish_period` | `0.01` | 受信処理と `/modules` publish の周期 [s] |
-| `current_limit` | `0` | 全サーボの電流制限 1..63 (1 ≒ 0.1 A、6 なら約 0.6 A)。0 なら送らず、ファームの起動時の値 (`KRS_CURRENT_LIMIT`) のまま。モジュールが REGISTER したとき (起動しなおしたとき) と、`ros2 param set /device_manager current_limit <値>` で変えたときに `KRS,setCurAll,<値>` を送る (オンラインの全モジュール)。範囲外の値は受け付けない |
+| `current_limit` | `0` | 全サーボの電流制限 1..63 (1 ≒ 0.1 A、6 なら約 0.6 A)。0 なら送らず、ファームの起動時の値 (`KRS_CURRENT_LIMIT`) のまま。device_manager が起動してから各モジュールの HEARTBEAT を初めて受けたとき (モジュールが先に動いていても届く)、REGISTER のとき (モジュールが起動しなおしたとき)、`ros2 param set /device_manager current_limit <値>` で変えたとき (オンラインの全モジュール。オフラインのものには次の HEARTBEAT で) に `KRS,setCurAll,<値>` を送る。サーボは電源が入っている間、最後に書かれた値を覚えている。範囲外の値は受け付けない |
 
 ### トピック
 
