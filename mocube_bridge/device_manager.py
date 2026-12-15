@@ -5,7 +5,7 @@ UDP でモジュール (AtomS3) からの REGISTER / HEARTBEAT / NEIGHBOR / SERV
 ID の払い出しと応答を行い、全モジュールの状態を /modules に publish する。
 /servo_commands を受けると、指定されたモジュールに KRS パケットを送る。
 端末で直接動かしているとき (ros2 run) は、終了時にログのタイトルを聞き、
-ログファイル ~/.ros/log/python3_<pid>_<時刻>.log の名前の後ろに _<タイトル> をつける。
+ログファイル ~/.ros/log/python3_<pid>_<時刻>.log の名前の先頭に <タイトル>_ をつける (n / no ならログを消す)。
 
 新しいモジュール -> PC コマンドを追加するときは
   1. protocol.py の Command に名前、必要ならパーサを追加
@@ -25,24 +25,30 @@ import time
 
 from ament_index_python.packages import get_package_prefix
 from mocube_bridge.device_registry import DeviceRegistry, workspace_device_file
-from mocube_bridge.log_title import find_log_file, rename_with_title
+from mocube_bridge.log_title import discard, find_log_file, rename_with_title, wants_discard
 from mocube_bridge.protocol import (
     Command,
     DEFAULT_PORT,
     FACES,
     format_ack_reply,
+    format_current_limit_all,
     format_id_reply,
     format_servo_angle,
     format_servo_angle_watchdog,
     format_servo_free,
     format_servo_free_all,
+    MAX_CURRENT_LIMIT,
     MAX_PACKET_SIZE,
+    MIN_CURRENT_LIMIT,
+    NO_CURRENT,
     parse_current_args,
     parse_neighbor_args,
     parse_packet,
     parse_servo_args,
     ProtocolError,
+    SERVO_COUNT,
     ServoResult,
+    signed_current,
     stretch_all_ok,
 )
 from mocube_msgs.msg import (
@@ -53,6 +59,7 @@ from mocube_msgs.msg import (
     ServoCommands,
     ServoStatus,
 )
+from rcl_interfaces.msg import SetParametersResult
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -88,7 +95,10 @@ def to_modules_msg(devices, stamp):
             status.command = int(command)
             module.servos.append(status)
         module.servos_t = float(device.servos_t)
-        module.servo_currents = [int(c) for c in device.currents]
+        # CUR を受ける前も 6 台分出す (PlotJuggler などで、最初から系列があるように)
+        currents = device.currents or [NO_CURRENT] * SERVO_COUNT
+        module.servo_currents = [int(c) for c in currents]
+        module.servo_currents_signed = [signed_current(c) for c in currents]
         module.servo_currents_t = float(device.currents_t)
         msg.modules.append(module)
     return msg
@@ -120,6 +130,9 @@ class DeviceManager(Node):
         device_file = os.path.abspath(os.path.expanduser(device_file))
         timeout = self.declare_parameter('timeout', 3.0).value
         publish_period = self.declare_parameter('publish_period', 0.01).value
+        # 全サーボの電流制限 (1..63、1 ≒ 0.1 A)。0 なら送らず、ファームの起動時の値 (KRS_CURRENT_LIMIT) のまま。
+        # モジュールが REGISTER したときと、ros2 param set で変えたときに送る
+        self._current_limit = self.declare_parameter('current_limit', 0).value
 
         self._registry = DeviceRegistry(device_file, timeout)
         count = self._registry.load()
@@ -141,6 +154,7 @@ class DeviceManager(Node):
             ServoCommands, 'servo_commands', self._on_servo_commands, 10)
         self._publisher = self.create_publisher(Modules, 'modules', 10)
         self._timer = self.create_timer(publish_period, self._on_timer)
+        self.add_on_set_parameters_callback(self._on_set_parameters)
 
     @staticmethod
     def _open_socket(port):
@@ -205,6 +219,39 @@ class DeviceManager(Node):
         self._sock.sendto(format_id_reply(device.id), addr)
         self.get_logger().info(
             f'REGISTER: ID={device.id}, MAC={device.mac}, IP={addr[0]}')
+        # 起動しなおしたモジュールは、ファームの起動時の電流制限に戻っている
+        self._send_current_limit([device])
+
+    def _on_set_parameters(self, params):
+        """current_limit が変わったら、オンラインの全モジュールに送る."""
+        for param in params:
+            if param.name != 'current_limit':
+                continue
+            limit = param.value
+            if not isinstance(limit, int) or not (
+                    limit == 0 or MIN_CURRENT_LIMIT <= limit <= MAX_CURRENT_LIMIT):
+                return SetParametersResult(
+                    successful=False,
+                    reason=f'current_limit must be 0 or {MIN_CURRENT_LIMIT}..{MAX_CURRENT_LIMIT}')
+            self._current_limit = limit
+            self._send_current_limit(
+                [d for d in self._registry.devices.values() if d.online])
+        return SetParametersResult(successful=True)
+
+    def _send_current_limit(self, devices):
+        """current_limit が 0 でなければ、devices に電流制限を送る."""
+        if not self._current_limit:
+            return
+        try:
+            packet = format_current_limit_all(self._current_limit)
+        except ProtocolError as e:
+            self.get_logger().warning(f'Bad current_limit: {e}')
+            return
+        for device in devices:
+            self._sock.sendto(packet, (device.addr, self._port))
+            self.get_logger().info(
+                f'Current limit {self._current_limit} (~{self._current_limit / 10:g} A) '
+                f'-> module ID={device.id}')
 
     def _on_heartbeat(self, packet, addr):
         device = self._register(packet, addr)
@@ -271,9 +318,17 @@ def ask_log_title(log_file):
         return
     try:
         text = input(f'\nログ {os.path.basename(log_file)} にタイトルをつけますか? '
-                     '(つけないなら空のまま Enter): ')
+                     '(つけないなら空のまま Enter、ログを残さないなら n): ')
     except (EOFError, KeyboardInterrupt):
         print()
+        return
+    if wants_discard(text):
+        try:
+            discard(log_file)
+        except OSError as e:
+            print(f'ログを消せませんでした: {e}')
+            return
+        print(f'ログを消しました: {log_file}')
         return
     try:
         new_path = rename_with_title(log_file, text)

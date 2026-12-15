@@ -18,13 +18,14 @@ ros2 run mocube_bridge device_manager --ros-args -p device_file:=/abs/path/modul
 ### ログのタイトル
 
 device_manager のログ (`get_logger()` の出力) は、起動 1 回ごとに `~/.ros/log/python3_<pid>_<時刻>.log` に残ります。
-端末で直接動かしているとき (`ros2 run`) は、Ctrl+C で止めると次のように聞かれ、入力したタイトルがファイル名の後ろにつきます。
+端末で直接動かしているとき (`ros2 run`) は、Ctrl+C で止めると次のように聞かれ、入力したタイトルがファイル名の先頭につきます。
 
 ```
-ログ python3_32971_1797319742482.log にタイトルをつけますか? (つけないなら空のまま Enter): スタック 試験
-ログ: /home/obamanarito/.ros/log/python3_32971_1797319742482_スタック_試験.log
+ログ python3_32971_1797319742482.log にタイトルをつけますか? (つけないなら空のまま Enter、ログを残さないなら n): スタック 試験
+ログ: /home/obamanarito/.ros/log/スタック_試験_python3_32971_1797319742482.log
 ```
 
+- `n` / `no` (大文字小文字は問わない) ならログを消して残さない
 - 空のまま Enter・Ctrl+C・Ctrl+D ならつけない。空白やファイル名に使えない文字は `_` にする。同じ名前があれば上書きしない
 - launch から起動したとき (`real.launch.py` など) は出力が端末ではないので聞かない
 
@@ -36,6 +37,7 @@ device_manager のログ (`get_logger()` の出力) は、起動 1 回ごとに 
 | `device_file` | (空) | MAC -> ID の対応表。空なら WS の `config/module_ids.json` (git で管理。下の「対応表の形式」)。WS の外にインストールしたときは `~/.ros/mocube/devices.json`。`~` は展開する。相対パスは ros2 run したカレントディレクトリ基準。起動時に `Loaded N devices from <絶対パス>` と出る |
 | `timeout` | `3.0` | この秒数 HEARTBEAT が無いと offline |
 | `publish_period` | `0.01` | 受信処理と `/modules` publish の周期 [s] |
+| `current_limit` | `0` | 全サーボの電流制限 1..63 (1 ≒ 0.1 A、6 なら約 0.6 A)。0 なら送らず、ファームの起動時の値 (`KRS_CURRENT_LIMIT`) のまま。モジュールが REGISTER したとき (起動しなおしたとき) と、`ros2 param set /device_manager current_limit <値>` で変えたときに `KRS,setCurAll,<値>` を送る (オンラインの全モジュール)。範囲外の値は受け付けない |
 
 ### トピック
 
@@ -127,7 +129,7 @@ test/
 | `HEARTBEAT` | `_on_heartbeat` | `get_or_register()` → `ACK,<id>` を返す → `last_seen` 更新・online |
 | `NEIGHBOR` | `_on_neighbor` | 引数を検証 (`ch` は 0..2) → `get_or_register()` → 面 `FACES[ch]` を `[address, 今]` に更新 |
 | `SERVO` | `_on_servo` | 引数を検証 (`o` / `x` / `-` が 6 文字ずつ) → `get_or_register()` → `servos` を上書き。失敗したサーボの組が変わったら warning ログ、ストレッチが全台成功になったら info ログ (`Stretch written to all 6 servos on module ID=...`) を 1 回 |
-| `CUR` | `_on_current` | 引数を検証 (-1..127 の整数が 6 個) → `get_or_register()` → `currents` を上書き (`/modules` の `servo_currents`) |
+| `CUR` | `_on_current` | 引数を検証 (-1..127 の整数が 6 個) → `get_or_register()` → `currents` を上書き (`/modules` の `servo_currents`。向きつきに直した値を `servo_currents_signed` にも出す) |
 
 どのコマンドも未登録の MAC なら新規登録します (REGISTER を取りこぼしても HEARTBEAT で登録される)。
 

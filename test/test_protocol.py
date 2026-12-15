@@ -1,16 +1,21 @@
+import math
+
 from mocube_bridge.protocol import (
     format_ack_reply,
+    format_current_limit_all,
     format_id_reply,
     format_servo_angle,
     format_servo_angle_watchdog,
     format_servo_free,
     format_servo_free_all,
+    NO_CURRENT,
     parse_current_args,
     parse_neighbor_args,
     parse_packet,
     parse_servo_args,
     ProtocolError,
     ServoResult,
+    signed_current,
     stretch_all_ok,
 )
 import pytest
@@ -104,6 +109,22 @@ def test_parse_current_args():
     assert parse_current_args(('0', '12', '-1', '64', '127', '-1')) == [0, 12, -1, 64, 127, -1]
 
 
+@pytest.mark.parametrize('raw, signed', [
+    (0, 0.0),
+    (12, 12.0),
+    (63, 63.0),
+    (64, -0.0),
+    (70, -6.0),
+    (127, -63.0),
+])
+def test_signed_current(raw, signed):
+    assert signed_current(raw) == signed
+
+
+def test_signed_current_unread_is_nan():
+    assert math.isnan(signed_current(NO_CURRENT))
+
+
 @pytest.mark.parametrize('args', [
     ('0',) * 5,
     ('0',) * 7,
@@ -114,3 +135,15 @@ def test_parse_current_args():
 def test_parse_current_args_rejects_bad(args):
     with pytest.raises(ProtocolError):
         parse_current_args(args)
+
+
+def test_format_current_limit_all():
+    assert format_current_limit_all(6) == b'KRS,setCurAll,6'
+    assert format_current_limit_all(1) == b'KRS,setCurAll,1'
+    assert format_current_limit_all(63) == b'KRS,setCurAll,63'
+
+
+@pytest.mark.parametrize('limit', [0, 64, -1])
+def test_format_current_limit_all_rejects_out_of_range(limit):
+    with pytest.raises(ProtocolError):
+        format_current_limit_all(limit)

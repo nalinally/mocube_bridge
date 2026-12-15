@@ -1,16 +1,35 @@
 """
-ノードのログファイル (~/.ros/log/<実行ファイル>_<pid>_<時刻>.log) の名前の後ろにタイトルをつける.
+ノードのログファイル (~/.ros/log/<実行ファイル>_<pid>_<時刻>.log) の名前の先頭にタイトルをつける.
 
-device_manager が終了するときに、端末で聞いたタイトルを "_<タイトル>" としてつける。
+device_manager が終了するときに、端末で聞いたタイトルを "<タイトル>_" として先頭につける。
+タイトルに n / no (大文字小文字は問わない) と答えたら、名前をつけずにファイルを消す。
 ROS に依存しないので単体テストできる。
 """
 
 import glob
 import os
 import re
+import shutil
 
 # ファイル名に使えない・使いにくい文字 (空白も含む) は _ にする
 _UNSAFE = re.compile(r'[\s/\\:*?"<>|]+')
+
+
+# タイトルにこれを入力したら (前後の空白・大文字小文字は問わない) 記録を残さない
+_DISCARD_ANSWERS = ('n', 'no')
+
+
+def wants_discard(text):
+    """タイトルの入力が「残さない」(n / no) なら True."""
+    return text.strip().lower() in _DISCARD_ANSWERS
+
+
+def discard(path):
+    """記録 (ファイルか、分割された rosbag のディレクトリ) を消す."""
+    if os.path.isdir(path):
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
 
 
 def sanitize_title(text):
@@ -25,9 +44,9 @@ def find_log_file(directory, pid):
 
 
 def titled_path(path, title):
-    """'.../python3_123_456.log' -> '.../python3_123_456_<title>.log'."""
-    stem, ext = os.path.splitext(path)
-    return f'{stem}_{title}{ext}'
+    """'.../python3_123_456.log' -> '.../<title>_python3_123_456.log'."""
+    directory, name = os.path.split(path)
+    return os.path.join(directory, f'{title}_{name}')
 
 
 def rename_with_title(path, text):

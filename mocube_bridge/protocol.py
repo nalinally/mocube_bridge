@@ -119,6 +119,18 @@ NO_CURRENT = -1
 MAX_CURRENT = 127
 
 
+CURRENT_REVERSE_OFFSET = 64
+
+
+def signed_current(current):
+    """ICS の電流値を向きつきの連続値にする (正転 +0..+63 / 逆転 -0..-63、NO_CURRENT は NaN)."""
+    if current == NO_CURRENT:
+        return float('nan')
+    if current >= CURRENT_REVERSE_OFFSET:
+        return -float(current - CURRENT_REVERSE_OFFSET)
+    return float(current)
+
+
 def parse_current_args(args):
     """CUR の引数を解釈して、サーボ 0..5 の電流 (int, 読まなかったら NO_CURRENT) のリストを返す."""
     if len(args) != SERVO_COUNT:
@@ -179,3 +191,16 @@ def format_servo_free(servo: int) -> bytes:
 def format_servo_free_all() -> bytes:
     """全サーボを脱力する KRS パケット."""
     return b'KRS,setFreeAll'
+
+
+# 電流制限 (ICS の値。1 ≒ 0.1 A)
+MIN_CURRENT_LIMIT = 1
+MAX_CURRENT_LIMIT = 63
+
+
+def format_current_limit_all(limit: int) -> bytes:
+    """全サーボの電流制限を書き込む KRS パケット. 1..63 でなければ ProtocolError."""
+    if not MIN_CURRENT_LIMIT <= limit <= MAX_CURRENT_LIMIT:
+        raise ProtocolError(
+            f'current limit must be {MIN_CURRENT_LIMIT}..{MAX_CURRENT_LIMIT}: {limit}')
+    return f'KRS,setCurAll,{limit}'.encode()
